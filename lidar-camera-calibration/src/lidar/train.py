@@ -1,6 +1,7 @@
 import torch
 import torch.nn.functional as F
 from torch import nn
+from torch.utils.data import DataLoader
 
 
 def detection_loss(cls_pred, reg_pred, yaw_pred, cls_target, reg_target, yaw_target):
@@ -55,7 +56,7 @@ def detection_loss(cls_pred, reg_pred, yaw_pred, cls_target, reg_target, yaw_tar
 def train(model: nn.Module,
           device: torch.device,
           num_epochs: int,
-          train_loader) -> None:
+          train_loader: DataLoader) -> None:
 
     model = model.to(device)
 
@@ -72,15 +73,16 @@ def train(model: nn.Module,
         for batch in train_loader:
 
             pillars = batch["pillars"].to(device)
-            pillar_coords = batch["pillar_coords"].to(device)
+            coords = batch["pillar_coords"].to(device)
+            pillar_mask = batch["pillar_mask"].to(device)
 
             cls_target = batch["cls_target"].to(device)
             reg_target = batch["reg_target"].to(device)
             yaw_target = batch["yaw_target"].to(device)
 
-            cls_pred, reg_pred, yaw_pred = model(pillars, pillar_coords)
+            cls_pred, reg_pred, yaw_pred = model(pillars, coords, pillar_mask)
 
-            loss, loss_dict = detection_loss(cls_pred, reg_pred, yaw_pred, cls_target, reg_target, yaw_target)
+            loss, _ = detection_loss(cls_pred, reg_pred, yaw_pred, cls_target, reg_target, yaw_target)
 
             optimizer.zero_grad()
             loss.backward()
@@ -93,4 +95,4 @@ def train(model: nn.Module,
 
         mean_loss = running_loss / len(train_loader)
 
-        print(f"Epoch {epoch + 1}/{num_epochs}, loss: {mean_loss}")
+        print(f"Epoch {((epoch + 1)/num_epochs):.4f}, loss: {mean_loss}")

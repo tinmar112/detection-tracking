@@ -7,8 +7,10 @@ from lidar.pillarization import Pillarization  #type: ignore
 
 class PointPillars(nn.Module):
 
-    def __init__(self):
+    def __init__(self, pillarization: Pillarization):
         super().__init__()
+
+        self.pillarization = pillarization
 
         self.pfn = PFNLayer(in_channels=9, out_channels=64)
 
@@ -20,13 +22,19 @@ class PointPillars(nn.Module):
 
         self.yaw_head = nn.Conv2d(128, 2, 1) # car orientation
 
-    def forward(self, pillars, coords,
-                pillarization: Pillarization):
+    def forward(self, pillars, coords, pillar_mask):
+
+        batch_size, num_pillars, num_points, num_features = pillars.shape
+
+        pillars = pillars.reshape(batch_size * num_pillars,
+                                  num_points,
+                                  num_features)
 
         pillar_features = self.pfn(pillars)
+        pillar_features = pillar_features.reshape(batch_size, num_pillars, -1)
+        pillar_features = pillar_features * pillar_mask.unsqueeze(-1).to(dtype=pillar_features.dtype)
 
-        bev = pillarization.scatter_bev(pillar_features, coords)
-        bev = bev.unsqueeze(0) # add a batch size
+        bev = self.pillarization.scatter_bev(pillar_features, coords)
 
         features = self.backbone(bev)
 

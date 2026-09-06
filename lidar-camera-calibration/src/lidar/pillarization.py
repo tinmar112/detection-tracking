@@ -1,6 +1,7 @@
 import numpy as np
 import torch
 
+from frame import Frame  #type: ignore
 from object3d import Object3D  #type: ignore
 
 
@@ -89,9 +90,9 @@ class Pillarization:
     def augment_pillars(self, pillars: np.ndarray,
                         pillar_coords: np.ndarray) -> np.ndarray:
 
-        x_c = pillars[:,:, 0] - pillars[:,:, 0].mean()
-        y_c = pillars[:,:, 1] - pillars[:,:, 1].mean()
-        z_c = pillars[:,:, 2] - pillars[:,:, 2].mean()
+        x_c = pillars[:,:, 0] - pillars[:,:, 0].mean(axis=1, keepdims=True)
+        y_c = pillars[:,:, 1] - pillars[:,:, 1].mean(axis=1, keepdims=True)
+        z_c = pillars[:,:, 2] - pillars[:,:, 2].mean(axis=1, keepdims=True)
 
         x_center = (self._x_min + self._delta_x * pillar_coords[:, 1] + self._delta_x/2).astype(np.float32)
         y_center = (self._y_min + self._delta_y * pillar_coords[:, 0] + self._delta_y/2).astype(np.float32)
@@ -106,18 +107,60 @@ class Pillarization:
         new_features = np.stack([x_c, y_c, z_c, x_p, y_p], axis=-1).astype(np.float32)
         return np.concatenate([pillars, new_features], axis=-1).astype(np.float32)
 
-    def scatter_bev(self, pillar_features: torch.Tensor, pillar_coords: np.ndarray):
+    def augment_pad(self, pillars: np.ndarray,
+                    n_max=12000) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
-        coords = torch.as_tensor(pillar_coords, device=pillar_features.device, dtype=torch.long)
+        mask = np.any(pillars != 0, axis=(2, 3))
+
+        non_empty = pillars[mask]
+        non_empty_coords = np.argwhere(mask)
+
+        num_pillars = min(non_empty.shape[0], n_max)
+
+        # Keep the first pillars, truncating only if necessary
+        selected_pillars = non_empty[:num_pillars,:]
+        selected_coords = non_empty_coords[:num_pillars,:]
+
+        # Augment only real pillars so padded rows remain exactly zero
+        selected_augmented = self.augment_pillars(pillars=selected_pillars, pillar_coords=selected_coords)
+
+        # padding to n_max pillars
+        aug_pillars = np.zeros((n_max, *selected_augmented.shape[1:]),
+                               dtype=np.float32)
+        aug_pillars[:num_pillars] = selected_augmented
+
+        # padding coordinates with available coordinates
+        av_coords = np.argwhere(~mask)
+        coords = np.zeros((n_max, 2), dtype=np.int32)
+        pillar_mask = np.zeros(n_max, dtype=bool)
+
+        coords[:num_pillars] = selected_coords
+        coords[num_pillars:] = av_coords[:n_max-num_pillars]
+        pillar_mask[:num_pillars] = True
+
+        return aug_pillars, coords, pillar_mask
+
+    def scatter_bev(self, pillar_features: torch.Tensor, pillar_coords: torch.Tensor):
+
+        batch_size, num_pillars, num_channels = pillar_features.shape
+        coords = pillar_coords.to(device=pillar_features.device, dtype=torch.long)
 
         bev = torch.zeros(
-            64, self._N_y, self._N_x,
+            batch_size, num_channels, self._N_y, self._N_x,
             device=pillar_features.device,
             dtype=pillar_features.dtype,
         )
 
-        bev[:, coords[:, 0], coords[:, 1]] = pillar_features.T
-        
+        batch_indices = torch.arange(
+        batch_size,
+        device=pillar_features.device,
+        )[:, None].expand(batch_size, num_pillars)
+
+        rows = coords[:, :, 0]
+        cols = coords[:, :, 1]
+
+        bev[batch_indices, :, rows, cols] = pillar_features
+
         return bev
 
     def object3d_to_targets(self,
@@ -165,3 +208,16 @@ class Pillarization:
             yaw_target[:, grid_y, grid_x] = np.array([np.sin(yaw), np.cos(yaw)], dtype=np.float32)
 
         return cls_target, reg_target, yaw_target
+
+    def preprocess(self, frame: Frame) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    
+        frame.load_lidar()
+        frame.load_calibration()
+    
+        raw_lidar = frame.raw_lidar
+        cropped = self.crop(raw_lidar)
+        indexed = self.assign_pillars(cropped)
+        pillars = self.create_pillars(indexed)
+    
+        # augment + keep only non-empty pillars + save their coordinates
+        return self.augment_pad(pillars, n_max=12000)
