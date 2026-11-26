@@ -4,7 +4,7 @@ import cv2
 import matplotlib.pyplot as plt
 import numpy as np
 
-from object_extractor import ObjectExtractor
+from .object_extractor import ObjectExtractor
 
 
 class Frame:

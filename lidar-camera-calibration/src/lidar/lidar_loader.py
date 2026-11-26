@@ -2,10 +2,9 @@ from pathlib import Path
 
 import numpy as np
 import torch
-from torch.utils.data import Dataset
-
-from frame import Frame  # type: ignore
+from calibration.frame import Frame
 from lidar.pillarization import Pillarization  # type: ignore
+from torch.utils.data import Dataset
 
 
 class LidarTrainDataset(Dataset):

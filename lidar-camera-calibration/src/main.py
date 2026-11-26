@@ -1,5 +1,5 @@
 from arguments import arguments
-from frame import Frame
+from calibration.frame import Frame
 
 if __name__ == '__main__':
 

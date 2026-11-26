@@ -1,8 +1,7 @@
-from torch import nn
-
 from lidar.bev_backbone import BEVBackbone  #type: ignore
 from lidar.pfn import PFNLayer  #type: ignore
 from lidar.pillarization import Pillarization  #type: ignore
+from torch import nn
 
 
 class PointPillars(nn.Module):

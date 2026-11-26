@@ -1,8 +1,7 @@
 import numpy as np
 import torch
-
-from frame import Frame  #type: ignore
-from object3d import Object3D  #type: ignore
+from calibration.frame import Frame
+from calibration.object3d import Object3D
 
 
 class Pillarization:
