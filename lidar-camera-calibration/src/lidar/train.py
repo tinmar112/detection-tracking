@@ -95,4 +95,4 @@ def train(model: nn.Module,
 
         mean_loss = running_loss / len(train_loader)
 
-        print(f"Epoch {((epoch + 1)/num_epochs):.4f}, loss: {mean_loss}")
+        print(f"Epoch {epoch + 1}/{num_epochs}, loss: {mean_loss}")
