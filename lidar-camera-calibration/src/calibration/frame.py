@@ -3,7 +3,9 @@ from typing import Literal
 import cv2
 import matplotlib.pyplot as plt
 import numpy as np
+import torch
 
+from .object3d import Object3D
 from .object_extractor import ObjectExtractor
 
 
@@ -21,6 +23,7 @@ class Frame:
         self._path_lidar = path_lidar
         self._path_calib = path_calib
         self._path_label = path_label
+        self.objects: list[Object3D] = []
 
     def load_image(self) -> None:
 
@@ -84,7 +87,84 @@ class Frame:
     def load_labels(self) -> None:
 
         extractor = ObjectExtractor(path_label=self._path_label)
-        self.objects = extractor.extract(frame_id=self._frame_id)
+        self.objects += extractor.extract(frame_id=self._frame_id)
+
+    def eval_pred(self,
+                  k: int,
+                  cls_pred: torch.Tensor,
+                  reg_pred: torch.Tensor,
+                  yaw_pred: torch.Tensor) -> None:
+
+        scores = torch.sigmoid(cls_pred[0, 0])
+        k = min(k, scores.numel())
+        top_scores, top_indices = torch.topk(scores.flatten(), k)
+
+        objects = []
+        cam_to_pixels = self.lidar_to_pixels @ np.linalg.inv(self.lidar_to_cam)
+
+        print(f"Predictions for frame {self._frame_id}:")
+        for score, index in zip(top_scores, top_indices):
+            row, col = torch.unravel_index(index, scores.shape)
+
+            box = reg_pred[0, :, row, col]
+            yaw = torch.atan2(yaw_pred[0, 0, row, col],
+                              yaw_pred[0, 1, row, col])
+            x, y, z, width, length, height = box.detach().cpu().tolist()
+            lidar_yaw = yaw.item()
+
+            loc_cam_h = self.lidar_to_cam @ np.array([x, y, z, 1.], dtype=np.float32)
+            loc_cam = loc_cam_h[:3] / loc_cam_h[3]
+            rotation_y = -lidar_yaw - np.pi / 2
+            rotation_y = (rotation_y + np.pi) % (2 * np.pi) - np.pi
+            alpha = rotation_y - np.arctan2(loc_cam[0], loc_cam[2])
+            alpha = (alpha + np.pi) % (2 * np.pi) - np.pi
+
+            print(
+                f"score={score.item():.4f}, "
+                f"cell=(y={row.item()}, x={col.item()}), "
+                f"box_xyzwhl={box.cpu().numpy()}, "
+                f"yaw={lidar_yaw:.4f}"
+            )
+
+            obj = Object3D(frame_id=self._frame_id,
+                           type='Car',
+                           truncated=0.,
+                           occluded=0,
+                           alpha=float(alpha),
+                           bbox_x1=0.,
+                           bbox_y1=0.,
+                           bbox_x2=0.,
+                           bbox_y2=0.,
+                           height=height,
+                           width=width,
+                           length=length,
+                           loc_x=float(loc_cam[0]),
+                           loc_y=float(loc_cam[1]),
+                           loc_z=float(loc_cam[2]),
+                           rotation_y=float(rotation_y))
+
+            corners_cam = obj.corners_3D()
+            corners_cam_h = np.vstack(
+                [corners_cam, np.ones((1, corners_cam.shape[1]), dtype=np.float32)]
+            )
+            corners_pixels = cam_to_pixels @ corners_cam_h
+            visible = (corners_pixels[2] > 0) & np.isfinite(corners_pixels).all(axis=0)
+
+            if visible.any():
+                u = corners_pixels[0, visible] / corners_pixels[2, visible]
+                v = corners_pixels[1, visible] / corners_pixels[2, visible]
+                if hasattr(self, 'W') and hasattr(self, 'H'):
+                    u = np.clip(u, 0, self.W - 1)
+                    v = np.clip(v, 0, self.H - 1)
+
+                obj.bbox_x1 = float(u.min())
+                obj.bbox_y1 = float(v.min())
+                obj.bbox_x2 = float(u.max())
+                obj.bbox_y2 = float(v.max())
+
+            objects.append(obj)
+
+        self.objects += objects
 
     def stats(self):
         print(
@@ -161,6 +241,6 @@ class Frame:
                 corners = object.corners_3D(conv_matrix=np.linalg.inv(self.lidar_to_cam)) # switching to lidar coordinates
                 x = corners[0, [0, 1, 2, 3, 0, 4, 5, 6, 7, 4]]
                 y = corners[1, [0, 1, 2, 3, 0, 4, 5, 6, 7, 4]]
-                plt.plot(x, y, color='red', linewidth=3.0)
+                plt.plot(x, y, color='blue', linewidth=3.0)
 
         plt.show()
